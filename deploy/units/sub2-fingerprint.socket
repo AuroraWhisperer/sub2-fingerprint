@@ -1,5 +1,5 @@
 [Unit]
-Description=Private Sub2API ModelTrace listener
+Description=Private Sub2API Dubias listener
 
 [Socket]
 ListenStream=127.0.0.1:17861

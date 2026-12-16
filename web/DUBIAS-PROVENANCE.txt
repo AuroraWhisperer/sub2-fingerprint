@@ -1,0 +1,23 @@
+Dubias (Ikaleio/dubias)
+https://github.com/Ikaleio/dubias/tree/6140828b5d2831af20851305f1dbd5758d2b041a
+MIT license in Dubias-LICENSE.txt
+
+The browser bundle uses shared/fingerprint-core.js, shared/positional.ts,
+shared/shared-detector.ts, shared/detector-codec.ts and the confidence threshold
+from web/src/lib/result-confidence.ts. Only built_at and the model metadata used
+for inference are retained from data/unified_bank.json. The binary detector is
+unchanged. No holdout data is bundled.
+
+To regenerate the assets, use the revision above and run from sub2-fingerprint
+
+  npm install --no-save --no-package-lock esbuild@0.25.12
+  node tools/import-dubias.mjs ../dubias
+  node tools/catalog.mjs
+
+The last command generates a new random question catalogue. The following SHA-256
+hashes cover the pinned assets with LF line endings for text files.
+
+2c846368ac694cefeca1bcb99423bf6cc91ee5bcb5d83389f2d6ede8bf4692df  fingerprint-core.js
+37c2117e6c96658a23affeb43fffe65504aef3ee50e29fc33c998e99c2e1fda7  shared_detector.bin
+9abc720ff3f93294e54a466c25472cbc9ca1d3b7e0b23d806e92b81339377e80  challenge-browser.js
+238afb57e498990742f84b9ce6167b4e256ac06104a9938ce953bc41c14bea51  Dubias-LICENSE.txt

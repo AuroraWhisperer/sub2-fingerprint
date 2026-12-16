@@ -1,5 +1,5 @@
 [Unit]
-Description=Private Sub2API ModelTrace detector
+Description=Private Sub2API Dubias detector
 Requires=sub2-fingerprint.socket
 After=sub2-fingerprint.socket network-online.target
 Wants=network-online.target

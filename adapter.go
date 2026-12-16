@@ -22,7 +22,7 @@ import (
 )
 
 const (
-	probeModel        = "gpt-6-astra"
+	probeModel        = "gpt-6.3-astra"
 	probeReasoning    = "low"
 	probeInstruction  = "Answer the numerical challenge directly. Do not use tools."
 	probeGroupDefault = "Probe"

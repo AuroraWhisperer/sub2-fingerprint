@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { analyzeGlobalOutputs } from "../web/fingerprint-core.js";
-import { accountReports, loadBank, scoreAccount } from "../web/results.js";
+import { analyzeSharedOutputs, bank, decodeDetector, detectorHash } from "../web/fingerprint-core.js";
+import { accountReports, loadBank, predictionTone, scoreAccount } from "../web/results.js";
 
 const asset = (name) => readFile(new URL(`../web/${name}`, import.meta.url));
-const bankBytes = await asset("unified_bank.json");
-const bank = JSON.parse(bankBytes);
+const bankBytes = await asset("shared_detector.bin");
+const detector = decodeDetector(bankBytes);
 const questions = new Map([
   ["q1", { expected_count: 218 }],
   ["q2", { expected_count: 223 }],
@@ -24,27 +24,35 @@ function sample(account, id, stride) {
   return { account_id: account, question_id: id, status: "done", text };
 }
 function upstream(rows) {
-  return analyzeGlobalOutputs(
+  return analyzeSharedOutputs(
     rows.map((row) => ({
       text: row.text,
       expected_count: questions.get(row.question_id).expected_count,
     })),
     bank,
+    detector,
+    { allowPartial: true },
   );
 }
 
-const a = [sample(10, "q1", 7), sample(10, "q2", 11), sample(10, "q3", 13)];
+const a = [sample(10, "q1", 47), sample(10, "q2", 83), sample(10, "q3", 131)];
 const b = [sample(20, "q1", 71), sample(20, "q2", 5)];
 
-test("vendored bank and scorer match the pinned ModelTrace revision", async () => {
+test("bundled Dubias detector, ranker and challenges match the pinned revision", async () => {
+  assert.ok(bank.models.some(({ id }) => id === "gpt-6.3-astra"));
+  assert.equal(createHash("sha256").update(bankBytes).digest("hex"), detectorHash);
   const hashes = [
     [
       bankBytes,
-      "f267d0513aa06981d024ec5394746fceddf44e4e8a75fa6bf8304255f4b32d6d",
+      "37c2117e6c96658a23affeb43fffe65504aef3ee50e29fc33c998e99c2e1fda7",
     ],
     [
       await asset("fingerprint-core.js"),
-      "83fa5bd611e18f8339122582335123c8ea168ed242298bb31f4e363abeeb6e4a",
+      "2c846368ac694cefeca1bcb99423bf6cc91ee5bcb5d83389f2d6ede8bf4692df",
+    ],
+    [
+      await asset("challenge-browser.js"),
+      "9abc720ff3f93294e54a466c25472cbc9ca1d3b7e0b23d806e92b81339377e80",
     ],
   ];
   for (const [bytes, digest] of hashes)
@@ -57,19 +65,27 @@ test("the bank loader requests the bundled file by content hash under the app pa
   globalThis.document = { baseURI };
   t.after(() => { globalThis.document = originalDocument; });
   const fetchBank = t.mock.method(globalThis, "fetch", async () => new Response(bankBytes));
-  assert.deepEqual(await loadBank(), bank);
+  const loaded = await loadBank();
+  assert.equal(loaded.base_sha256, detector.base_sha256);
+  assert.equal(await loadBank(), loaded);
   const hash = createHash("sha256").update(bankBytes).digest("hex");
   assert.equal(fetchBank.mock.callCount(), 1);
-  assert.equal(fetchBank.mock.calls[0].arguments[0].href, `${baseURI}unified_bank.json?v=${hash}`);
+  assert.equal(fetchBank.mock.calls[0].arguments[0].href, `${baseURI}shared_detector.bin?v=${hash}`);
 });
 
 test("one, two and three answers match all of the original scorer outputs", () => {
   for (let count = 1; count <= 3; count++) {
     const rows = a.slice(0, count);
-    const result = scoreAccount(rows, questions, bank).score;
+    const result = scoreAccount(rows, questions, detector).score;
     assert.deepEqual(result, upstream(rows));
     assert.equal(result.used_outputs, count);
-    assert.equal(result.calibration.queries, String(count));
+    if (count < 3) {
+      assert.equal(result.decision, "partial");
+      assert.ok(result.results.every((item) => item.probability === null));
+      assert.equal(predictionTone(result), "");
+      continue;
+    }
+    assert.equal(result.probability_status, "reference_calibrated");
     assert.ok(
       Math.abs(result.results.reduce((sum, r) => sum + r.probability, 0) - 1) <
         1e-12,
@@ -85,7 +101,7 @@ test("failed, unfinished, unknown and refused answers cannot increase the calibr
   const result = scoreAccount(
     [a[0], failed, running, unknown, refused],
     questions,
-    bank,
+    detector,
   );
   assert.deepEqual(result.score, upstream([a[0], refused]));
   assert.deepEqual(
@@ -96,11 +112,19 @@ test("failed, unfinished, unknown and refused answers cannot increase the calibr
     ]),
   );
   assert.equal(result.score.used_outputs, 1);
-  assert.equal(scoreAccount([failed, running, unknown], questions, bank), null);
-  assert.deepEqual(scoreAccount([refused], questions, bank), {
-    score: null,
-    accepted: new Map([["q3", false]]),
-  });
+  assert.equal(scoreAccount([failed, running, unknown], questions, detector), null);
+  const rejected = scoreAccount([refused], questions, detector);
+  assert.equal(rejected.score.decision, "unscorable");
+  assert.equal(rejected.accepted.get("q3"), false);
+  assert.equal(predictionTone(rejected.score), "");
+});
+
+test("a non-model sequence stays neutral even if enough numbers were returned", () => {
+  const rows = ["q1", "q2", "q3"].map((id) => sample(10, id, 7));
+  const { score } = scoreAccount(rows, questions, detector);
+  assert.equal(score.decision, "not_model");
+  assert.equal(score.results.length, 0);
+  assert.equal(predictionTone(score), "");
 });
 
 test("interleaved accounts reuse question IDs without pooling each other’s answers", () => {
@@ -108,7 +132,7 @@ test("interleaved accounts reuse question IDs without pooling each other’s ans
   const cancelledC = { ...a[0], account_id: 30, status: "cancelled" };
   const rows = [a[0], b[0], cancelledC, failedB, a[1]];
   const reports = new Map(
-    accountReports(rows, questions, bank).map((report) => [report.id, report]),
+    accountReports(rows, questions, detector).map((report) => [report.id, report]),
   );
   assert.equal(reports.size, 3);
   assert.deepEqual(reports.get(10).rows, [a[0], a[1]]);
@@ -127,16 +151,22 @@ test("interleaved accounts reuse question IDs without pooling each other’s ans
   );
 });
 
-test("parallel reports wait for the whole batch and match answers to the original account and question", () => {
+test("completed accounts score once while later accounts are queued or running", () => {
   const thirdB = sample(20, "q3", 17);
   const failedB = { ...b[1], status: "failed", code: "TIMEOUT", text: "" };
   const rows = [a[2], thirdB, a[0], b[0], a[1], failedB];
-  for (const status of ["waiting_capacity", "running", "done"]) {
+  const cache = new Map();
+  let finished;
+  for (const status of ["queued", "waiting_capacity", "running"]) {
     const pendingRows = rows.map((row) =>
       row === thirdB ? { ...row, status } : row,
     );
-    const pending = accountReports(pendingRows, questions, bank, "running");
-    assert.ok(pending.every(({ result }) => result === null));
+    const pending = accountReports(pendingRows, questions, detector, cache);
+    const result = pending.find(({ id }) => id === 10).result;
+    assert.ok(result.score);
+    finished ??= result;
+    assert.equal(result, finished);
+    assert.equal(pending.find(({ id }) => id === 20).result, null);
     assert.deepEqual(pending.find(({ id }) => id === 10).rows, [
       a[2],
       a[0],
@@ -145,13 +175,14 @@ test("parallel reports wait for the whole batch and match answers to the origina
   }
 
   const reports = new Map(
-    accountReports(rows, questions, bank, "done").map((report) => [
+    accountReports(rows, questions, detector, cache).map((report) => [
       report.id,
       report,
     ]),
   );
   const first = reports.get(10);
   const second = reports.get(20);
+  assert.equal(first.result, finished);
   assert.deepEqual(first.result.score, upstream([a[2], a[0], a[1]]));
   assert.deepEqual(second.result.score, upstream([thirdB, b[0]]));
   assert.deepEqual([...first.result.accepted.keys()], ["q3", "q1", "q2"]);
@@ -168,4 +199,21 @@ test("parallel reports wait for the whole batch and match answers to the origina
     second.rows.find((row) => row.question_id === "q2").code,
     "TIMEOUT",
   );
+});
+
+test("only calibrated, three-answer predictions at or above 75% get a verdict color", () => {
+  const score = {
+    used_outputs: 3, probability_status: "reference_calibrated",
+    prediction: "gpt-6.3-astra", probability: 0.75,
+  };
+  assert.equal(predictionTone(score), "match");
+  for (const prediction of ["gpt-6.2-astra", "gpt-6-astra", "other"]) {
+    assert.equal(predictionTone({ ...score, prediction }), "mismatch");
+    assert.equal(predictionTone({ ...score, prediction, probability: 0.7499 }), "");
+  }
+  for (const probability of [0.7499, null, NaN]) {
+    assert.equal(predictionTone({ ...score, probability }), "");
+  }
+  assert.equal(predictionTone({ ...score, used_outputs: 2 }), "");
+  assert.equal(predictionTone({ ...score, probability_status: "unavailable" }), "");
 });

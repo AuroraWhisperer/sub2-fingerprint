@@ -318,7 +318,7 @@ func TestProbeStreamScoresOnlyTheFinalAnswer(t *testing.T) {
 	frame := func(s string) string { return "data: " + s + "\n\n" }
 	streamed := frame(`{"type":"response.output_item.done","item":`+note+"}") + frame(`{"type":"response.output_item.done","item":`+final+"}")
 	for _, end := range []string{`[]`, `[` + note + `,` + final + `]`} {
-		answer, err := readProbeStream(context.Background(), strings.NewReader(streamed+frame(`{"type":"response.completed","response":{"status":"completed","model":"gpt-6-astra","output":`+end+"}}")))
+		answer, err := readProbeStream(context.Background(), strings.NewReader(streamed+frame(`{"type":"response.completed","response":{"status":"completed","model":"gpt-6.3-astra","output":`+end+"}}")))
 		if err != nil || answer.Text != "42" {
 			t.Fatalf("incorrect final answer: %q, %v", answer.Text, err)
 		}

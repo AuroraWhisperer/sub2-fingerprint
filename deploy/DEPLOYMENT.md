@@ -1,6 +1,6 @@
 # 私人账号指纹检测器安装与验收
 
-检测器由 systemd 在服务器的 `127.0.0.1:17861` 上按需监听。它通过本机 Sub2API 网关发送探测请求，固定使用 `gpt-6-astra` 和 `reasoning.effort=low`。检测器不会安装、启动或控制官方 Codex 客户端。
+检测器由 systemd 在服务器的 `127.0.0.1:17861` 上按需监听。它通过本机 Sub2API 网关发送探测请求，固定使用 `gpt-6.3-astra` 和 `reasoning.effort=low`。检测器不会安装、启动或控制官方 Codex 客户端。
 
 每次探测都会先精确查找 `Probe` 分组，读取所选账号的原始 `group_ids`，临时加入该分组并重新读取核对。核对成功后才发送模型请求。探测结束、失败、超时或取消时都会恢复原始分组。恢复失败会阻断当前进程后续的分组变更，直到服务重启并完成检查。
 
@@ -41,7 +41,7 @@ ssh -N -T -a -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes \
 - 选择的账号原始 `group_ids` 已记录。
 - 账号被加入名称严格为 `Probe` 的分组。
 - 加组后重新读取的分组集合包含 `Probe`，且模型请求只在核对成功后发生。
-- 请求模型为 `gpt-6-astra`，推理强度为 `low`，响应能返回数字答案。
+- 请求模型为 `gpt-6.3-astra`，推理强度为 `low`，响应能返回数字答案。
 - 请求完成后再次读取账号分组，分组集合与原始集合一致。
 - 如果账号原本属于 `Probe`，探测完成后保留这个成员关系。
 - 连续检测两个账号时，第二个账号可能在 Sub2API 调度缓存同步前短暂返回 HTTP `503`。检测器在同一次分组事务中按 1、2、4、8 秒间隔重试，最多请求 5 次，等待仍受原请求超时和取消控制；已成功的题目不重发。重试后仍返回 `503` 才显示 Probe 分组暂时没有可用账号，需要检查分组、账号可调度状态和 Sub2API 调度日志。
@@ -89,7 +89,7 @@ sudo systemctl start sub2-fingerprint.socket
 
 ### 日常更新
 
-更新会保留当前配置、Probe API Key、Probe 分组名称和 socket 启用状态；ModelTrace 页面会在更新后重新从 Sub2API 当前管理员会话建立临时页面会话。
+更新会保留当前配置、Probe API Key、Probe 分组名称和 socket 启用状态；Dubias 检测页面会在更新后重新从 Sub2API 当前管理员会话建立临时页面会话。
 
 ```sh
 sudo sh /opt/sub2-fingerprint/update.sh --check

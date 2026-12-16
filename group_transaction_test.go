@@ -197,7 +197,7 @@ func (f *probeFixture) gateway(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("X-Request-Id", "req_0123456789abcdef")
 	_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"42\"}\n\n")
-	_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6-astra\",\"output\":[]}}\n\n")
+	_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.3-astra\",\"output\":[]}}\n\n")
 }
 
 func (f *probeFixture) groupsSnapshot() []int64 {
@@ -231,7 +231,7 @@ func TestProbeGroupTransactionAddsVerifiesRequestsAndRestores(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if answer.Text != "42" || answer.Model != "gpt-6-astra" || answer.RequestID == "" {
+	if answer.Text != "42" || answer.Model != "gpt-6.3-astra" || answer.RequestID == "" {
 		t.Fatalf("unexpected answer: %+v", answer)
 	}
 	if got := f.groupsSnapshot(); !reflect.DeepEqual(got, f.initialGroups) {
@@ -251,7 +251,7 @@ func TestProbeGroupTransactionAddsVerifiesRequestsAndRestores(t *testing.T) {
 		t.Fatalf("gateway identity or prompt mismatch: auth=%q prompt=%q", f.requestAuth, f.requestContent)
 	}
 	payload := f.requestPayload
-	if payload["model"] != "gpt-6-astra" || payload["stream"] != true || payload["store"] != false {
+	if payload["model"] != "gpt-6.3-astra" || payload["stream"] != true || payload["store"] != false {
 		t.Fatalf("fixed request fields mismatch: %#v", payload)
 	}
 	reasoning, ok := payload["reasoning"].(map[string]any)
@@ -286,7 +286,7 @@ func TestProbeBatchKeepsProbeMembershipUntilAllRequestsFinish(t *testing.T) {
 		active.Add(-1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"42\"}\n\n")
-		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6-astra\",\"output\":[]}}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.3-astra\",\"output\":[]}}\n\n")
 	}
 
 	type result struct {
@@ -368,7 +368,7 @@ func TestProbeBatchRespectsAvailableAccountCapacity(t *testing.T) {
 		active.Add(-1)
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"42\"}\n\n")
-		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6-astra\",\"output\":[]}}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.3-astra\",\"output\":[]}}\n\n")
 	}
 	done := make(chan error, 1)
 	go func() {
@@ -441,7 +441,7 @@ func TestProbeBatchRestoresAfterCancellation(t *testing.T) {
 		<-release
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"42\"}\n\n")
-		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6-astra\",\"output\":[]}}\n\n")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"gpt-6.3-astra\",\"output\":[]}}\n\n")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())

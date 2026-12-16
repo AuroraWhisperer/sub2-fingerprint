@@ -77,7 +77,7 @@ func (m *isolatedSub2) Probe(ctx context.Context, _ probeToken, id int64, prompt
 		return ProbeAnswer{}, ctx.Err()
 	case <-m.release:
 	}
-	return ProbeAnswer{Text: fmt.Sprintf("account=%d; question=%s", id, prompt), Model: "gpt-6-astra"}, nil
+	return ProbeAnswer{Text: fmt.Sprintf("account=%d; question=%s", id, prompt), Model: "gpt-6.3-astra"}, nil
 }
 
 type testBrowser struct {
@@ -131,7 +131,7 @@ func testApp(t *testing.T) (*app, *isolatedSub2) {
 
 func TestOnlyCurrentFingerprintBankIsCacheable(t *testing.T) {
 	a, _ := testApp(t)
-	const bankPath = "/unified_bank.json"
+	const bankPath = "/shared_detector.bin"
 	for _, tc := range []struct {
 		path string
 		want string
@@ -286,7 +286,7 @@ func TestSub2BrowserSessionBridgeDoesNotLogOutSub2(t *testing.T) {
 		t.Fatalf("local logout failed: %d", code)
 	}
 	if m.logout {
-		t.Fatal("ModelTrace logout revoked the Sub2API session")
+		t.Fatal("Detector logout revoked the Sub2API session")
 	}
 	if code, out, _ := b.call("GET", "/api/session", nil, ""); code != 200 || out["logged_in"] != true {
 		t.Fatalf("browser session was not reattached after local logout: code=%d out=%v", code, out)

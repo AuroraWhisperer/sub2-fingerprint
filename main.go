@@ -103,7 +103,7 @@ func newApp(cfg settings, api sub2) (*app, error) {
 			a.questions[q.ID] = *q
 		}
 	}
-	bank, e := assets.ReadFile("web/unified_bank.json")
+	bank, e := assets.ReadFile("web/shared_detector.bin")
 	if e != nil {
 		return nil, e
 	}
@@ -210,7 +210,7 @@ func (a *app) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if p == "/unified_bank.json" && r.URL.Query().Get("v") == a.bankVersion {
+		if p == "/shared_detector.bin" && r.URL.Query().Get("v") == a.bankVersion {
 			w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
 		}
 		a.static.ServeHTTP(w, r)

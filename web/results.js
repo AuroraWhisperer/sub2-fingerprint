@@ -1,7 +1,13 @@
-import { analyzeGlobalOutputs } from "./fingerprint-core.js";
+import {
+  analyzeSharedOutputs,
+  bank as reference,
+  decodeDetector,
+  detectorHash,
+  NORMAL_CONFIDENCE_THRESHOLD,
+  supportsSharedDetector,
+} from "./fingerprint-core.js";
 
-const bankHash =
-  "f267d0513aa06981d024ec5394746fceddf44e4e8a75fa6bf8304255f4b32d6d";
+const targetModel = "gpt-6.3-astra";
 let bankPromise;
 export function loadBank() {
   if (!bankPromise)
@@ -13,7 +19,7 @@ export function loadBank() {
 }
 async function readBank() {
   const response = await fetch(
-    new URL(`unified_bank.json?v=${bankHash}`, document.baseURI),
+    new URL(`shared_detector.bin?v=${detectorHash}`, document.baseURI),
     {
       credentials: "same-origin",
     },
@@ -24,12 +30,15 @@ async function readBank() {
   const hash = Array.from(sum, (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
-  if (hash !== bankHash) throw new Error("指纹库校验失败，请检查安装包。");
-  return JSON.parse(new TextDecoder().decode(bytes));
+  if (hash !== detectorHash) throw new Error("指纹库校验失败，请检查安装包。");
+  const detector = decodeDetector(new Uint8Array(bytes));
+  if (!supportsSharedDetector(reference, detector))
+    throw new Error("指纹库与 Dubias 检测器不匹配，请检查安装包。");
+  return detector;
 }
 
 // Only a completed response paired with its original question enters calibration.
-export function scoreAccount(rows, questions, bank) {
+export function scoreAccount(rows, questions, detector) {
   const completed = rows.filter(
     (row) => row.status === "done" && questions.has(row.question_id),
   );
@@ -38,35 +47,41 @@ export function scoreAccount(rows, questions, bank) {
     text: row.text,
     expected_count: questions.get(row.question_id).expected_count,
   }));
-  try {
-    const score = analyzeGlobalOutputs(outputs, bank);
-    return {
-      score,
-      accepted: new Map(
-        score.diagnostics.map((d, i) => [completed[i].question_id, d.accepted]),
-      ),
-    };
-  } catch (error) {
-    if (!String(error.message).startsWith("没有可用回答")) throw error;
-    return {
-      score: null,
-      accepted: new Map(completed.map((row) => [row.question_id, false])),
-    };
-  }
+  const score = analyzeSharedOutputs(outputs, reference, detector, { allowPartial: true });
+  return {
+    score,
+    accepted: new Map(
+      score.diagnostics.map((d, i) => [completed[i].question_id, d.accepted]),
+    ),
+  };
 }
 
-export function accountReports(rows, questions, bank, state = "done") {
-  const canScore = bank && !active(state);
+export function accountReports(rows, questions, detector, cache = new Map()) {
   const groups = new Map();
   for (const row of rows) {
     if (!groups.has(row.account_id)) groups.set(row.account_id, []);
     groups.get(row.account_id).push(row);
   }
-  return Array.from(groups, ([id, answers]) => ({
-    id,
-    rows: answers,
-    result: canScore ? scoreAccount(answers, questions, bank) : null,
-  }));
+  return Array.from(groups, ([id, answers]) => {
+    const signature = JSON.stringify([answers, Boolean(detector)]);
+    const previous = cache.get(id);
+    if (previous?.signature === signature) return previous;
+    const pending = answers.some((row) => active(row.status));
+    const result = detector && !pending ? scoreAccount(answers, questions, detector) : null;
+    const report = { id, rows: answers, pending, result, signature };
+    cache.set(id, report);
+    return report;
+  });
+}
+
+export function predictionTone(score) {
+  if (
+    score.used_outputs !== 3 ||
+    score.probability_status !== "reference_calibrated" ||
+    !Number.isFinite(score.probability) ||
+    score.probability < NORMAL_CONFIDENCE_THRESHOLD
+  ) return "";
+  return score.prediction === targetModel ? "match" : "mismatch";
 }
 
 export function el(tag, text, className) {
@@ -163,27 +178,36 @@ function percentage(fraction) {
 }
 
 function probabilityList(score) {
-  const group = el("div", null, "detail-box probs-box");
-  const sum = el("div", null, "detail-summary");
+  const calibrated = Number.isFinite(score.probability);
+  const group = el("details", null, "detail-box probs-box");
+  const sum = el("summary", null, "detail-summary");
   sum.append(
-    el("span", "候选模型分布"),
+    el("span", calibrated ? "候选模型置信度" : "候选模型排名"),
     el("span", `${score.results.length} 个候选`, "detail-meta"),
   );
   group.append(sum);
 
   const list = el("div", null, "probs");
-  for (const candidate of score.results) {
+  for (const [index, candidate] of score.results.entries()) {
     const row = el(
       "div",
       null,
       `prob-row${candidate.probability >= 0.01 ? " notable" : ""}`,
     );
+    const name = el("span", candidate.display_name, "prob-name");
+    name.title = candidate.display_name;
+    if (!calibrated) {
+      row.classList.add("rank-only");
+      row.append(name, el("span", `#${index + 1}`, "prob-val"));
+      list.append(row);
+      continue;
+    }
     const track = el("span", null, "prob-bar");
     const fill = el("span");
     fill.style.width = `${Math.max(candidate.probability * 100, 0.4)}%`;
     track.append(fill);
     row.append(
-      el("span", candidate.display_name, "prob-name"),
+      name,
       track,
       el("span", percentage(candidate.probability), "prob-val"),
     );
@@ -200,11 +224,7 @@ function buildBadges(result, rows, pending, compatible) {
     const isRunning = rows.some((r) => r.status === "running");
     const isWaiting =
       !isRunning && rows.some((r) => r.status === "waiting_capacity");
-    if (done === rows.length) {
-      wrap.append(
-        el("span", `已返回 ${done}/${rows.length}`, "sample-pill good"),
-      );
-    } else if (isRunning) {
+    if (isRunning) {
       wrap.append(
         el("span", `请求中 ${done}/${rows.length}`, "sample-pill active"),
       );
@@ -217,32 +237,31 @@ function buildBadges(result, rows, pending, compatible) {
     }
     return wrap;
   }
-  if (!compatible) return wrap;
-  const score = result?.score;
-  if (!score) {
-    wrap.append(el("span", "无有效输出", "sample-pill warning"));
+  if (!compatible) {
+    wrap.append(el("span", "已返回 · 未评分", "sample-pill"));
     return wrap;
   }
-  const primary = el("span", null, "pred-badge");
-  primary.append(
-    el("span", score.prediction_name, "pred-name"),
-    el("strong", percentage(score.probability)),
-  );
-  wrap.append(primary);
-  if (score.prediction !== "gpt-6-astra") {
-    const astra = score.results.find((item) => item.model === "gpt-6-astra");
-    if (astra) {
-      const sub = el("span", null, "pred-badge secondary");
-      sub.append(
-        el("span", "Astra", "pred-name"),
-        el("strong", percentage(astra.probability)),
-      );
-      wrap.append(sub);
-    }
+  const score = result?.score;
+  if (!score?.results.length) {
+    const text = score?.decision === "not_model" ? score.prediction_name : "无有效输出";
+    wrap.append(el("span", text, "sample-pill"));
+    return wrap;
   }
   wrap.append(
     el("span", `有效 ${score.used_outputs}/${rows.length}`, "sample-pill"),
   );
+  const calibrated = Number.isFinite(score.probability);
+  if (calibrated && score.prediction !== targetModel) {
+    const astra = score.results.find((item) => item.model === targetModel);
+    if (astra) wrap.append(el("span", `6.3 Astra ${percentage(astra.probability)}`, "sample-pill"));
+  }
+  const tone = predictionTone(score);
+  const verdict = tone === "match" ? "匹配" : tone === "mismatch" ? "其他模型"
+    : calibrated ? "待确认" : "仅排名";
+  const primary = el("span", null, `pred-badge ${tone}`.trim());
+  primary.append(el("span", verdict), el("span", score.prediction_name, "pred-name"));
+  if (calibrated) primary.append(el("strong", percentage(score.probability)));
+  wrap.append(primary);
   return wrap;
 }
 
@@ -261,7 +280,9 @@ function answer(row, question, rejected) {
 
   const meta = el("span", null, "detail-meta");
   if (row.model) {
-    meta.append(el("span", row.model, "model-tag"));
+    const model = el("span", row.model, "model-tag");
+    model.title = `上游返回的型号 · ${row.model}`;
+    meta.append(model);
   }
   const state = el("span");
   setAnswerStatus(state, row.status, rejected);
@@ -295,10 +316,8 @@ const renderedRuns = new WeakMap();
 
 export function renderRun(container, run, bank, bankVersion) {
   const questions = new Map(run.questions.map((q) => [q.id, q]));
-  const compatible = Boolean(
-    run.bank_version && run.bank_version === bankVersion && bank,
-  );
-  const pending = active(run.state);
+  const sameVersion = run.bank_version === bankVersion && bankVersion === detectorHash;
+  const compatible = sameVersion && Boolean(bank);
   let view = renderedRuns.get(container);
   if (!view || view.id !== run.id || view.list.parentNode !== container) {
     view = {
@@ -307,23 +326,25 @@ export function renderRun(container, run, bank, bankVersion) {
       recovery: el("p", null, "warning-banner"),
       list: el("div", null, "account-list"),
       accounts: new Map(),
+      reports: new Map(),
     };
     container.replaceChildren(view.warning, view.recovery, view.list);
     renderedRuns.set(container, view);
   }
-  view.warning.hidden = Boolean(run.bank_version) && run.bank_version === bankVersion;
+  view.warning.hidden = sameVersion;
   const recoveryFailed = run.failure?.code === "GROUP_RESTORE_FAILED";
   view.recovery.hidden = !recoveryFailed;
   if (recoveryFailed)
     view.recovery.textContent = `账号 #${run.failure.account_id}：${run.failure.message}`;
 
   let invalid = 0;
-  for (const { id, rows, result } of accountReports(
+  for (const report of accountReports(
     run.rows,
     questions,
     compatible ? bank : null,
-    run.state,
+    view.reports,
   )) {
+    const { id, rows, result, pending } = report;
     if (result) invalid += Array.from(result.accepted.values()).filter((value) => !value).length;
     let account = view.accounts.get(id);
     if (!account) {
@@ -342,17 +363,16 @@ export function renderRun(container, run, bank, bankVersion) {
       view.accounts.set(id, account);
     }
 
-    const signature = JSON.stringify([rows, pending, compatible]);
-    if (account.signature === signature) continue;
-    account.signature = signature;
+    if (account.report === report) continue;
+    account.report = report;
     const badges = buildBadges(result, rows, pending, compatible);
     if (account.badges) account.badges.replaceWith(badges);
     else account.head.append(badges);
     account.badges = badges;
     account.probabilities?.remove();
-    if (result?.score) {
+    if (result?.score.results.length) {
       account.probabilities = probabilityList(result.score);
-      account.answers.before(account.probabilities);
+      account.answers.after(account.probabilities);
     }
     for (const row of rows) {
       const existing = account.rows.get(row.question_id);

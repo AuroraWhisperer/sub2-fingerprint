@@ -1,6 +1,7 @@
 /dist/
 /outputs/
 /bin/
+/node_modules/
 /config.json
 /config.local.json
 /data/

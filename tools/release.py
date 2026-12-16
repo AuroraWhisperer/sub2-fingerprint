@@ -40,8 +40,8 @@ def main():
     goroot = Path(subprocess.check_output([args.go,'env','GOROOT'],text=True).strip())
     files = {n:(ROOT/'deploy'/n).read_bytes().replace(b'\r\n',b'\n') for n in DEPLOY_FILES}
     files['VERSION'] = (version+'\n').encode()
-    for name, source in [('ModelTrace.txt',ROOT/'web/ModelTrace-LICENSE.txt'),
-                         ('ModelTrace-sources.txt',ROOT/'web/MODELTRACE-PROVENANCE.txt'),
+    for name, source in [('Dubias.txt',ROOT/'web/Dubias-LICENSE.txt'),
+                         ('Dubias-sources.txt',ROOT/'web/DUBIAS-PROVENANCE.txt'),
                          ('Go.txt',goroot/'LICENSE'),('Go-PATENTS.txt',goroot/'PATENTS')]:
         files['LICENSES/'+name]=source.read_bytes().replace(b'\r\n',b'\n')
     checks=[]
